@@ -38,19 +38,28 @@ export const topicFromQuery = (q = "") => {
 };
 
 // Recency-weighted: newer searches count more.
-export const topTopics = (user, n = 3) => {
-  const hist = (user?.search_history || []).slice(-30).reverse();
+export const affKey = (t = "") => String(t).toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+
+export const topTopics = (user, n = 3, source = user?.search_history) => {
+  const hist = (source || []).slice(-30).reverse();
   const w = new Map();
   hist.forEach((item, i) => {
     const t = topicFromQuery(item.query);
     if (t) w.set(t, (w.get(t) || 0) + 1 / (1 + i * 0.15));
   });
-  return [...w.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([t]) => t);
+  const aff = user?.topic_affinity || {};
+  return [...w.entries()]
+    .map(([t, s]) => [t, s + 0.5 * (aff[affKey(t)] || 0), aff[affKey(t)] || 0])
+    .filter(([, , a]) => a > -2)                       // repeatedly disliked topics drop out
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, n)
+    .map(([t]) => t);
 };
 
 // ── Does the catalogue actually contain this topic? (cached) ─────────────────
 const topicCache = new Map();
 const TOPIC_TTL = 6 * 60 * 60 * 1000;
+
 const topicHasBooks = async (topic) => {
   const c = topicCache.get(topic);
   if (c && Date.now() - c.at < TOPIC_TTL) return c.ok;

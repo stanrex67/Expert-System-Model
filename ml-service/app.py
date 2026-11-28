@@ -10,6 +10,9 @@ model      = pickle.load(open("intent_model.pkl", "rb"))
 vectorizer = pickle.load(open("vectorizer.pkl", "rb"))
 mlb        = pickle.load(open("mlb.pkl", "rb"))
 
+sent_model = pickle.load(open("sentiment_model.pkl", "rb"))
+sent_vec   = pickle.load(open("sentiment_vectorizer.pkl", "rb"))
+
 INTENT_THRESHOLD = 0.40
 
 class QueryRequest(BaseModel):
@@ -35,3 +38,15 @@ def predict(data: QueryRequest):
 @app.post("/semantic-search")
 def search(data: QueryRequest):
     return {"results": semantic_search(data.query, data.top_k)}
+
+
+@app.post("/sentiment")
+def sentiment(data: QueryRequest):
+    X = sent_vec.transform([data.query.lower().strip()])
+    probs = sent_model.predict_proba(X)[0]
+    i = int(probs.argmax())
+    return {
+        "label": str(sent_model.classes_[i]),
+        "confidence": float(probs[i]),
+        "scores": {str(c): round(float(p), 3) for c, p in zip(sent_model.classes_, probs)},
+    }

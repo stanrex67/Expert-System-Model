@@ -18,7 +18,7 @@ import User    from "../models/user.js";
 import Log     from "../models/log.js";
 import { extractKeywords, looksLikeGibberish }                             from "../utils/keywordExtractor.js";
 import { explainCallNumber }                           from "../utils/callNumberExplainer.js";
-import { getMLIntent, semanticSearch }                 from "../services/mlService.js";
+import { getMLIntent, semanticSearch, getSentiment, }                 from "../services/mlService.js";
 import { findResourceLocation, formatLocationResponse, getFacultiesForCampus }from "../utils/resourceResolver.js";
 import { findFAQResponse }                             from "../utils/faqResolver.js";
 import { askLLM, shouldUseLLM, summarizeBookResults }                        from "../services/llmService.js";
@@ -26,7 +26,10 @@ import { findRelevantDatabases } from "../utils/databaseResolver.js";
 import {
   escapeRegex, getRecommendations, keywordScore, hydrateFromCatalogue,
   rerankForUser, dedupeBooks, buildUserContext, isBirthdayToday,
+  topicFromQuery,
 } from "../services/personalizationService.js";
+
+import { applyFeedback, detectBehaviour } from "../services/feedbackService.js";
 
 
 const OPEN_ACCESS_LINKS = [
@@ -66,6 +69,7 @@ const GENERIC_TERMS = new Set([
   "read","course","courses","give","show","list","get","tell","about",
   "when","what","where","which","who","why","how","can","should",
   "carry","out","conduct","conducting","undertake","doing","start","starting","begin","carryout",
+ "thanks","thank","now","okay","ok",
 ]);
 
 const GREETING_PREFIX = /^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))\b[\s,!.:;-]*/i;
@@ -143,30 +147,88 @@ export const askAI = async (req, res) => {
 
     let databases = [];
 
+//     const respond = async (payload) => {
+//   if (user && conversation) {
+//     conversation.messages.push({
+//       sender: "user",
+//       text: originalQuery.trim(),
+//       timestamp: new Date(),
+//     });
+//     conversation.messages.push({
+//       sender: "ai",
+//       text: payload.data?.answer || payload.message || "",
+//       intent: payload.intent || [],
+//       books: (payload.data?.books || []).slice(0, 20).map(slimBook),
+//       recommendations: (payload.data?.recommendations || []).slice(0, 5).map(slimBook),
+//       databases: payload.data?.databases || [],
+//       openAccessLinks: payload.data?.openAccessLinks || [],
+//       timestamp: new Date(),
+//     });
+//     conversation.updatedAt = new Date();
+//     await user.save();
+//   }
+//   return res.json({ ...payload, conversationId: conversation?._id });
+// };
+
+    // ── 2. Campus location lookup ───────────────────────────────────────────────
+    
     const respond = async (payload) => {
+  let savedAi = null;
   if (user && conversation) {
     conversation.messages.push({
-      sender: "user",
-      text: originalQuery.trim(),
-      timestamp: new Date(),
+      sender: "user", text: originalQuery.trim(), timestamp: new Date(),
     });
     conversation.messages.push({
       sender: "ai",
       text: payload.data?.answer || payload.message || "",
       intent: payload.intent || [],
+      topic: topicFromQuery(query) || "",
       books: (payload.data?.books || []).slice(0, 20).map(slimBook),
       recommendations: (payload.data?.recommendations || []).slice(0, 5).map(slimBook),
       databases: payload.data?.databases || [],
       openAccessLinks: payload.data?.openAccessLinks || [],
       timestamp: new Date(),
     });
+    savedAi = conversation.messages[conversation.messages.length - 1];
     conversation.updatedAt = new Date();
     await user.save();
   }
-  return res.json({ ...payload, conversationId: conversation?._id });
+  return res.json({ ...payload, conversationId: conversation?._id, messageId: savedAi?._id });
 };
 
-    // ── 2. Campus location lookup ───────────────────────────────────────────────
+// ── Feedback and behavioural signals inferred from this message ──────────────
+if (user && conversation && lastAi) {
+  const prevUser = [...conversation.messages].reverse().find((m) => m.sender === "user");
+
+  const behaviour = detectBehaviour(query, prevUser?.text);   // repeat | rephrase | topic_shift
+  if (behaviour) applyFeedback(user, lastAi, { signal: behaviour });
+
+  const words = q.split(/\s+/).length;
+  if (words <= 14) {
+    const s = await getSentiment(query);
+    if (s && s.label !== "NEUTRAL" && s.confidence >= 0.6) {
+      applyFeedback(user, lastAi, { sentiment: s.label });
+
+      // Pure feedback (no new request): acknowledge, do not search.
+      const hasRequest = BOOK_NOUN.test(q) || BOOK_VERB.test(q);
+      if (words <= 8 && !hasRequest) {
+        const positive = s.label === "POSITIVE";
+        const answer = positive
+          ? "Glad that helped! Tell me a topic and I can find more books, or ask me anything about the library."
+          : "Sorry about that. Could you tell me what you were looking for, or what was off in my last answer? I'll try again.";
+        await Log.create({ type: "AI", user: req.user?._id, query,
+          intent: ["FEEDBACK"], response: answer,
+          success: true, responseTime: Date.now() - startTime });
+        return respond({
+          success: true,
+          intent: positive ? ["FEEDBACK"] : ["FEEDBACK", "BOOK_CLARIFY"],  // next message is treated as the topic
+          data: { answer, books: [], recommendations: [] },
+        });
+      }
+    }
+  }
+}
+    
     const locationMatches  = findResourceLocation(query);
     const locationResponse = formatLocationResponse(locationMatches);
 

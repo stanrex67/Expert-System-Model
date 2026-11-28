@@ -29,6 +29,11 @@ import CloseIcon from "@mui/icons-material/Close";
 import ProfileModal from "../components/ProfileModal";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 
+import ThumbUpIcon from "@mui/icons-material/ThumbUp";
+import ThumbUpOutlinedIcon from "@mui/icons-material/ThumbUpOutlined";
+import ThumbDownIcon from "@mui/icons-material/ThumbDown";
+import ThumbDownOutlinedIcon from "@mui/icons-material/ThumbDownOutlined";
+
 // ─── Theme ────────────────────────────────────────────────────────────────────
 const T = {
   navy:      "#0B1F3A",
@@ -77,6 +82,7 @@ const intentLabel = (raw = "") => {
     DEFINITION:     "💭 Definition",
     BOOK_CLARIFY:  "💬 Help",
     RESEARCH_HELP: "🔬 Research Help",
+    FEEDBACK: "💬 Feedback",
   };
   return raw.split(",").map(s => map[s.trim()] || s.trim()).join(" · ");
 };
@@ -503,7 +509,7 @@ const scrollToBottom = () => {
       const intent = Array.isArray(res.data?.intent)
         ? res.data.intent.join(", ") : (res.data?.intent || "");
 
-      setChat(prev => [...prev, { type: "ai", text: safeAnswer, books, recommendations: recs, databases: dbs, openAccessLinks, intent }]);
+      setChat(prev => [...prev, { type: "ai", text: safeAnswer, books, recommendations: recs, databases: dbs, openAccessLinks, intent, messageId: res.data?.messageId, rating: null }]);
 
       // Track which conversation thread this landed in (server creates one on first turn)
       if (res.data?.conversationId) setConversationId(res.data.conversationId);
@@ -528,16 +534,32 @@ const scrollToBottom = () => {
   };
 
   // Copy an AI response to the clipboard
-  const handleCopy = async (text, key) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedIndex(key);
-      setTimeout(() => setCopiedIndex(null), 1500);
+const handleCopy = async (text, key) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    setCopiedIndex(key);
+    setTimeout(() => setCopiedIndex(null), 1500);
+    if (typeof key === "number") sendSignal(key, "copy");   // only the reply's own Copy button
+  } catch {
+    // clipboard permission denied or unsupported — non-critical
+  }
+};
 
-    } catch {
-      // clipboard permission denied or unsupported — non-critical
-    }
-  };
+  const handleRate = async (index, rating) => {
+  const msg = chat[index];
+  if (!msg?.messageId || !conversationId) return;
+  const next = msg.rating === rating ? null : rating;     // click again to undo
+  setChat((prev) => prev.map((m, i) => (i === index ? { ...m, rating: next } : m)));
+  try {
+    await API.post("/ai/feedback", { conversationId, messageId: msg.messageId, rating: next });
+  } catch (err) { console.error("Feedback failed:", err); }
+};
+
+const sendSignal = (index, type) => {
+  const msg = chat[index];
+  if (!msg?.messageId || !conversationId) return;
+  API.post("/ai/signal", { conversationId, messageId: msg.messageId, type }).catch(() => {});
+};
 
   const formatBooksForCopy = (books = []) =>
   books.map((b, i) =>
@@ -587,6 +609,7 @@ const handleDeleteMessage = async (index) => {
         recommendations: Array.isArray(m.recommendations) ? m.recommendations : [],
         databases: Array.isArray(m.databases) ? m.databases : [],   // ← NEW
         openAccessLinks: Array.isArray(m.openAccessLinks) ? m.openAccessLinks : [],
+        messageId: m._id, rating: m.feedback?.rating || null
       }))
     );
 
@@ -992,6 +1015,22 @@ const handleLogout = () => {
                             </IconButton>
                           </Tooltip>
                         )}
+                        {msg.messageId && (
+                          <>
+                            <Tooltip title="Helpful">
+                              <IconButton size="small" onClick={() => handleRate(index, "up")}
+                                sx={{ color: msg.rating === "up" ? T.success : T.muted, p: 0.4 }}>
+                                {msg.rating === "up" ? <ThumbUpIcon sx={{ fontSize: 14 }} /> : <ThumbUpOutlinedIcon sx={{ fontSize: 14 }} />}
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Not helpful">
+                              <IconButton size="small" onClick={() => handleRate(index, "down")}
+                                sx={{ color: msg.rating === "down" ? "#e74c3c" : T.muted, p: 0.4 }}>
+                                {msg.rating === "down" ? <ThumbDownIcon sx={{ fontSize: 14 }} /> : <ThumbDownOutlinedIcon sx={{ fontSize: 14 }} />}
+                              </IconButton>
+                            </Tooltip>
+                          </>
+                        )}
                         <Tooltip title={copiedIndex === index ? "Copied!" : "Copy"}>
                           <IconButton size="small" onClick={() => handleCopy(msg.text, index)}
                             sx={{ color: T.muted, p: 0.4, "&:hover": { color: T.gold } }}>
@@ -1028,7 +1067,7 @@ const handleLogout = () => {
                           .map((book, i) => <BookCard key={i} book={book} />)}
                       </Box>
 
-                      {msg.books.length >= 5 && !expandedBooks[index] && (
+                      {msg.books.length >= 10 && !expandedBooks[index] && (
                         <Box textAlign="center" mt={1}>
                           <Chip
                             label={`View ${msg.books.length - 10} more`}

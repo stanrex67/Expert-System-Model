@@ -28,3 +28,13 @@ export const semanticSearch = async (query, retry = 1) => {
     return [];
   }
 };
+
+
+export const getSentiment = async (text) => {
+  try {
+    const { data } = await http.post("/sentiment", { query: text });
+    return data;                       // { label, confidence, scores }
+  } catch {
+    return null;                       // feedback is optional; never block a reply
+  }
+};

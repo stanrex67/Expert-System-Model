@@ -8,8 +8,15 @@ const messageSchema = new mongoose.Schema({
   recommendations: mongoose.Schema.Types.Mixed,
   databases: mongoose.Schema.Types.Mixed,   // — stores database recommendations per message
   openAccessLinks: mongoose.Schema.Types.Mixed,
+
+  topic: { type: String, default: "" },
+  feedback: {
+    rating:    { type: String, enum: ["up", "down"] },
+    sentiment: { type: String, enum: ["POSITIVE", "NEGATIVE"] },
+    signals:   { type: [String], default: [] },
+  },
   timestamp: { type: Date, default: Date.now }
-}, { _id: false });
+}, { timestamps: false });
 
 const conversationSchema = new mongoose.Schema({
   title: String,               // set from the first user query
@@ -33,6 +40,8 @@ const userSchema = new mongoose.Schema({
   dateOfBirth: Date, stateOfOrigin: String, completedAt: Date,
   },
   profileCompleted: { type: Boolean, default: false },
+
+  topic_affinity: { type: mongoose.Schema.Types.Mixed, default: {} },
 
   lastQuery: String,
   lastBooks: [String],
