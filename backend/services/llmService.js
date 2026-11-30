@@ -176,11 +176,13 @@ ${contextBlock ? `Context available:${contextBlock}\n\n` : ""}User question: "${
 Please provide a helpful, accurate response. ${
     mode === "clarify_topic"
       ? "The user wants help finding books but has not said what subject. Reply warmly and naturally in 3-5 sentences: say you'd be glad to help, ask what topic or course the work is on, and if useful suggest ways to narrow it (field, region, time period). Tell them that once they name a topic you can search the catalogue. Do NOT list or invent any books, databases or links."
-      : campusFaculties.length > 0
-        ? "Explain that we don't list every title in a campus collection here, but describe the range of subjects that campus covers based on the faculties it serves, and invite the user to search by a specific subject instead."
-        : books.length > 0
-          ? "Reference the catalogue results where relevant."
-          : "Use your knowledge of the UNIJOS library system to assist."
+      : mode === "continue"
+        ? "The user wants you to continue. Using the recent conversation, carry on from your last reply: add new, useful guidance (next steps, how to narrow the topic, where to look in the library) without repeating what you already said. Do NOT list or invent books, databases or links. End with at most one short question."
+        : campusFaculties.length > 0
+          ? "Explain that we don't list every title in a campus collection here, but describe the range of subjects that campus covers based on the faculties it serves, and invite the user to search by a specific subject instead."
+          : books.length > 0
+            ? "Reference the catalogue results where relevant."
+            : "Use your knowledge of the UNIJOS library system to assist."
   }`;
 
   // ── Try Gemini first ──────────────────────────────────────────────────────

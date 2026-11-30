@@ -93,6 +93,8 @@ const BOOK_VERB = /\b(find|search|look(?:ing)? for|recommend|suggest|show|list|l
 export const askAI = async (req, res) => {
   const startTime = Date.now();
 
+  const CONTINUE_RX = /^(?:please\s+)?(?:continue|go on|carry on|proceed|go ahead|more|next|tell me more|say more|elaborate|keep going|yes(?: please)?|yeah|yep|sure|ok(?:ay)?)[\s.!?]*$/i;
+
   try {
     const { conversationId } = req.body;
     const originalQuery = req.body.query;  
@@ -236,6 +238,23 @@ if (user && conversation && lastAi) {
       }
     }
   }
+}
+
+// ── Short continuation ("continue", "yes", "more") → continue the conversation ──
+if (CONTINUE_RX.test(q)) {
+  const llmAnswer = lastAi
+    ? await askLLM(query, { intents: ["CONTINUE"], mode: "continue", userContext, history })
+    : null;
+  const answer = llmAnswer ||
+    "Happy to go on. What would you like me to expand on? You can name a topic (for example, \"find books on machine learning\") or ask about library services.";
+
+  await Log.create({ type: "AI", user: req.user?._id, query,
+    intent: ["CONTINUE"], response: answer,
+    success: true, responseTime: Date.now() - startTime });
+
+  return respond({ success: true, intent: ["CONTINUE"], data: {
+    answer, books: [], recommendations: [],
+  }});
 }
     
     const locationMatches  = findResourceLocation(query);
@@ -582,12 +601,15 @@ let partialNote = "";
 if (groups.length > 1 && books.length > 0 && !books.some(b => groups.every(g => hit(b, g)))) {
   const matched = topicKeywords.filter((_, i) => books.some(b => hit(b, groups[i])));
   const missing = topicKeywords.filter(w => !matched.includes(w));
-  partialNote = `⚠️ I couldn't find a catalogue title covering all of: ${topicKeywords.join(", ")}. ` +
-    `No title mentions "${missing.join(", ")}", so these results match only "${matched.join(", ")}".`;
-}
+  const show = (ws) => ws.map(w => SHORT_OK.has(w.toLowerCase()) ? w.toUpperCase() : w).join(" ");
+  partialNote = `⚠️ I couldn't find a catalogue title covering all of: ${show(topicKeywords)}. ` +
+    `No title mentions "${show(missing)}", so these results match only "${show(matched)}".`;
+
+  }
 
 const wantsDatabases = /\b(databases?|journals?|articles?|e-?resources?|e-?books?|online|papers?|scholar)\b/.test(q);
-databases = (wantsSearch && (wantsDatabases || noResultsAfterSearch)) ? findRelevantDatabases(query, 3) : [];
+databases = (wantsSearch && (wantsDatabases || noResultsAfterSearch || !!partialNote))
+  ? findRelevantDatabases(query, 3) : [];
 
 const showLocation = !!locationResponse && (hasLocationIntent || intents.includes("LOCATE_BOOK"));
 
@@ -694,7 +716,10 @@ if (isVeryShortQuery && books.length === 0 && !faqAnswer && !locationResponse) {
 
     // ── 11. LLM enrichment ───────────────────────────────────────────────────
   
-const useLLM = shouldUseLLM({ books, faqAnswer, intents, query }) && !summaryAdded;   
+const useLLM = shouldUseLLM({ books, faqAnswer, intents, query })
+  && !summaryAdded
+  && !partialNote
+  && !(wantsPersonalRecs && recommendations.length > 0);
 
     if (useLLM) {
       const llmAnswer = await askLLM(query, {
