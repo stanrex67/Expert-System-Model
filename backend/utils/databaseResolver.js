@@ -67,6 +67,17 @@ const SUBJECT_ALIASES = {
   // Environmental
   "environment":        "Environmental Science",
   "environmental":      "Environmental Science",
+
+    "artificial intelligence": "Computer Science",
+  "machine learning":        "Computer Science",
+  "explainable":             "Computer Science",
+  "data science":            "Computer Science",
+  "cybersecurity":           "Computer Science",
+  "networking":              "Computer Science",
+  "database":                "Computer Science",
+  "algorithm":               "Computer Science",
+  "ai":                      "Computer Science",
+  "xai":                     "Computer Science",
 };
 
 /**
@@ -88,9 +99,11 @@ export const findRelevantDatabases = (query, limit = 3) => {
     ([a], [b]) => b.length - a.length
   );
 
-  for (const [alias, faculty] of sortedAliases) {
-    if (q.includes(alias)) { matchedFaculty = faculty; break; }
-  }
+  const rxFor = (alias) => new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+
+for (const [alias, faculty] of sortedAliases) {
+  if (rxFor(alias).test(q)) { matchedFaculty = faculty; break; }
+}
 
   let results;
   if (matchedFaculty) {

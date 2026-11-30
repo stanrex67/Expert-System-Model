@@ -32,6 +32,9 @@ const STOP_WORDS = new Set([
   // "bauchi", "road", "juth", "faculty",
 ]);
 
+// Short acronyms that are real subject terms. Single source of truth: the controller imports this.
+export const SHORT_OK = new Set(["ai", "ml", "ui", "ux", "hr", "db", "os", "vr"]);
+
 export const extractKeywords = (query) => {
   if (!query) return [];
 
@@ -40,14 +43,13 @@ export const extractKeywords = (query) => {
     .replace(/[^\w\s]/g, " ")
     .split(/\s+/)
     .map((w) => w.trim())
-    .filter((w) => w.length > 2 && !STOP_WORDS.has(w)); // was > 1 — 2-letter tokens carry ~no search signal
+    .filter((w) => (w.length > 2 || SHORT_OK.has(w)) && !STOP_WORDS.has(w));
 };
 
-// utils/keywordExtractor.js — add this export
 export const looksLikeGibberish = (word) => {
-  if (word.length < 3) return true;  // now filtered out upstream anyway, but keep this honest
-  if (!/[aeiou]/i.test(word) && word.length >= 4) return true;   // was > 4 — catch 4-letter no-vowel words too
-  if (/[bcdfghjklmnpqrstvwxyz]{4,}/i.test(word)) return true;    // was 5+ — 4 consonants in a row is already rare in English
+  if (SHORT_OK.has(word.toLowerCase())) return false;            // "AI" is not gibberish
+  if (word.length < 3) return true;
+  if (!/[aeiou]/i.test(word) && word.length >= 4) return true;
+  if (/[bcdfghjklmnpqrstvwxyz]{4,}/i.test(word)) return true;
   return false;
 };
-

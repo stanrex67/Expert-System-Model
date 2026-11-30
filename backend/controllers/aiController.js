@@ -16,11 +16,11 @@
 import Book    from "../models/book.js";
 import User    from "../models/user.js";
 import Log     from "../models/log.js";
-import { extractKeywords, looksLikeGibberish }                             from "../utils/keywordExtractor.js";
-import { explainCallNumber }                           from "../utils/callNumberExplainer.js";
+import { extractKeywords, looksLikeGibberish, SHORT_OK  }   from "../utils/keywordExtractor.js";
+import { explainCallNumber }      from "../utils/callNumberExplainer.js";
 import { getMLIntent, semanticSearch, getSentiment, }                 from "../services/mlService.js";
 import { findResourceLocation, formatLocationResponse, getFacultiesForCampus }from "../utils/resourceResolver.js";
-import { findFAQResponse }                             from "../utils/faqResolver.js";
+import { findFAQResponse }  from "../utils/faqResolver.js";
 import { askLLM, shouldUseLLM, summarizeBookResults }                        from "../services/llmService.js";
 import { findRelevantDatabases } from "../utils/databaseResolver.js";
 import {
@@ -69,8 +69,16 @@ const GENERIC_TERMS = new Set([
   "read","course","courses","give","show","list","get","tell","about",
   "when","what","where","which","who","why","how","can","should",
   "carry","out","conduct","conducting","undertake","doing","start","starting","begin","carryout",
- "thanks","thank","now","okay","ok",
+ "thanks","thank","now","okay","ok",   "locate","located","location","locations","shelf","shelves","whereabouts",
+  "available","availability","kept","also","and",
 ]);
+
+const ALIASES = {
+  ai:  ["artificial", "intelligence"],
+  xai: ["explainable", "artificial", "intelligence"],
+  ml:  ["machine", "learning"],
+  iot: ["internet", "things"],
+};
 
 const GREETING_PREFIX = /^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))\b[\s,!.:;-]*/i;
 const GREETING_ONLY_REST = /^(?:there|everyone|all|assistant|sir|ma'?am|please|can you (?:please )?(?:help|assist)(?: me)?|could you (?:please )?(?:help|assist)(?: me)?)?[\s?!.]*$/i;
@@ -418,10 +426,12 @@ if (/\b(where (is|are|can)|locate|which shelf|which section|location of)\b/.test
     !intents.includes("LOCATE_BOOK")) intents.push("LOCATE_BOOK");
 
 // ── 6. Keywords + topic ──
-const keywords = extractKeywords(query.replace(/\bliterature reviews?\b/gi, " ")).filter(w => w.length >= 3);
+const keywords = extractKeywords(query.replace(/\bliterature reviews?\b/gi, " "))
+  .filter(w => w.length >= 3 || SHORT_OK.has(w.toLowerCase()));
 const topicKeywords = keywords.filter(w => !GENERIC_TERMS.has(w.toLowerCase()));
+const searchTerms = [...new Set(topicKeywords.flatMap(w => ALIASES[w.toLowerCase()] || [w]))];
 const hasTopic = topicKeywords.length > 0;
-const topicQuery = topicKeywords.join(" ");
+const topicQuery = searchTerms.join(" ");
 
 const explicitBookRequest = BOOK_NOUN.test(q) || BOOK_VERB.test(q);
 const wantsPersonalRecs = !!user && !hasTopic &&
@@ -474,7 +484,7 @@ if (wantsSearch)       intents.push("FIND_BOOK");
 if (wantsPersonalRecs) intents.push("RECOMMEND_BOOK");
 if (intents.length === 0) intents = ["GENERAL_HELP"];
 
-const conds = topicKeywords.map((word) => {
+const conds = searchTerms.map((word) => {
   const rx = `\\b${escapeRegex(word)}\\b`;
   return { $or: [
     { title:       { $regex: rx, $options: "i" } },
@@ -529,7 +539,7 @@ if (user) {
     //   }
     // }
 
-    let books = [];
+let books = [];
 if (wantsSearch) {
   let hits = [];
   try { hits = await semanticSearch(topicQuery); } catch { hits = []; }
@@ -539,9 +549,14 @@ if (wantsSearch) {
   } else {
     books = await Book.find({ $and: conds }).limit(30).lean();
     if (!books.length) books = await Book.find({ $or: conds }).limit(30).lean();
-    books = keywordScore(books, topicKeywords);
+    books = keywordScore(books, searchTerms);
   }
   books = rerankForUser(dedupeBooks(books), user).slice(0, 50);
+
+  // Drop weak semantic matches that share no word with the request.
+  const overlaps = (b) => searchTerms.some((w) =>
+    new RegExp(`\\b${escapeRegex(w)}`, "i").test(`${b.title || ""} ${(b.subjects || []).join(" ")}`));
+  books = books.filter((b) => (b.score ?? 0) >= 0.5 || overlaps(b));
 }
 
 const noResultsAfterSearch = wantsSearch && books.length === 0;
