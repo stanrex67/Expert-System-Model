@@ -70,7 +70,8 @@ const GENERIC_TERMS = new Set([
   "when","what","where","which","who","why","how","can","should",
   "carry","out","conduct","conducting","undertake","doing","start","starting","begin","carryout",
  "thanks","thank","now","okay","ok",   "locate","located","location","locations","shelf","shelves","whereabouts",
-  "available","availability","kept","also","and",
+  "available","availability","kept","also","and", "specific","specifically","domain","doamin","area","field","focus","focusing",
+"apply","applying","application","introductory","advanced","advance","basic","both",
 ]);
 
 const ALIASES = {
@@ -428,7 +429,20 @@ if (/\b(where (is|are|can)|locate|which shelf|which section|location of)\b/.test
 // ── 6. Keywords + topic ──
 const keywords = extractKeywords(query.replace(/\bliterature reviews?\b/gi, " "))
   .filter(w => w.length >= 3 || SHORT_OK.has(w.toLowerCase()));
-const topicKeywords = keywords.filter(w => !GENERIC_TERMS.has(w.toLowerCase()));
+const rawTopicKeywords = keywords.filter(w => !GENERIC_TERMS.has(w.toLowerCase()));
+
+// A refinement such as "the specific domain is agriculture" keeps the earlier topic.
+const REFINE = /\b(domain|doamin|specific(?:ally)?|focus(?:ing)? on|applied to|application|in the field of)\b/;
+let carried = [];
+if (REFINE.test(q) && !BOOK_NOUN.test(q) && conversation) {
+  const earlier = conversation.messages.filter(m => m.sender === "user").map(m => m.text).reverse();
+  for (const t of earlier) {
+    const terms = extractKeywords(t)
+      .filter(w => (w.length >= 3 || SHORT_OK.has(w.toLowerCase())) && !GENERIC_TERMS.has(w.toLowerCase()));
+    if (terms.length) { carried = terms; break; }
+  }
+}
+const topicKeywords = [...new Set([...carried, ...rawTopicKeywords])];
 const searchTerms = [...new Set(topicKeywords.flatMap(w => ALIASES[w.toLowerCase()] || [w]))];
 const hasTopic = topicKeywords.length > 0;
 const topicQuery = searchTerms.join(" ");
@@ -560,6 +574,18 @@ if (wantsSearch) {
 }
 
 const noResultsAfterSearch = wantsSearch && books.length === 0;
+
+const groups = topicKeywords.map(w => ALIASES[w.toLowerCase()] || [w]);
+const hit = (b, terms) => terms.some(t =>
+  new RegExp(`\\b${escapeRegex(t)}`, "i").test(`${b.title || ""} ${(b.subjects || []).join(" ")}`));
+let partialNote = "";
+if (groups.length > 1 && books.length > 0 && !books.some(b => groups.every(g => hit(b, g)))) {
+  const matched = topicKeywords.filter((_, i) => books.some(b => hit(b, groups[i])));
+  const missing = topicKeywords.filter(w => !matched.includes(w));
+  partialNote = `⚠️ I couldn't find a catalogue title covering all of: ${topicKeywords.join(", ")}. ` +
+    `No title mentions "${missing.join(", ")}", so these results match only "${matched.join(", ")}".`;
+}
+
 const wantsDatabases = /\b(databases?|journals?|articles?|e-?resources?|e-?books?|online|papers?|scholar)\b/.test(q);
 databases = (wantsSearch && (wantsDatabases || noResultsAfterSearch)) ? findRelevantDatabases(query, 3) : [];
 
@@ -602,7 +628,9 @@ const showLocation = !!locationResponse && (hasLocationIntent || intents.include
     if (books.length > 0)
       parts.push(`📚 Found ${books.length} relevant resource${books.length > 1 ? "s" : ""} for your query.`);
 
-    if (books.length >= 5) {
+    if (partialNote) parts.push(partialNote);
+
+    if (books.length >= 5 && !partialNote) {
       const summary = await summarizeBookResults(query, books);
       if (summary) {
         parts.push(`🤖 ${summary}`);

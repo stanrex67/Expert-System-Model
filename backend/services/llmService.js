@@ -64,6 +64,9 @@ Your role is to help students, staff, and researchers with:
 - If unsure about specifics, suggest the user ask at the circulation desk
 - Talk like a knowledgeable, friendly librarian in a normal conversation. If a request is missing key details, ask one clear question instead of guessing.
 - Do not push catalogue results, databases or links the user didn't ask for.
+- Do not push catalogue results, databases or links the user didn't ask for.
+- Do not open with a greeting such as "Hello!" or "Hi"; start directly with the answer.
+
 `;
 
 // ── Groq fallback helper ────────────────────────────────────────────────────
@@ -295,11 +298,12 @@ export const summarizeBookResults = async (userQuery, books) => {
 The user searched the catalogue for: "${userQuery}"
 The search returned ${books.length} matching resources. A sample of them: ${sample}
 
-Write a brief 2-3 sentence summary describing the range of material found (subfields, notable authors or editions, anything a student should know before scrolling through). Do not list titles individually — they're already shown to the user separately as cards. Keep it under 60 words.`;
+Write a brief 2-3 sentence summary describing the range of material found (subfields, notable authors or editions, anything a student should know before scrolling through). Do not list titles individually — they're already shown to the user separately as cards. Begin directly with the content and do not greet the user. Keep it under 60 words.`;
+
 
 const g = await askGemini(prompt);
 if (g) return g;
 return askGroq(prompt);
 
-  return askGroq(prompt);
+
 };
