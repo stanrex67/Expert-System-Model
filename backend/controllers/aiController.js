@@ -93,7 +93,7 @@ const BOOK_VERB = /\b(find|search|look(?:ing)? for|recommend|suggest|show|list|l
 export const askAI = async (req, res) => {
   const startTime = Date.now();
 
-  const CONTINUE_RX = /^(?:please\s+)?(?:continue|go on|carry on|proceed|go ahead|more|next|tell me more|say more|elaborate|keep going|yes(?: please)?|yeah|yep|sure|ok(?:ay)?)[\s.!?]*$/i;
+  const CONTINUE_RX = /^(?:please\s+)?(?:continue|great continue|great! continue|go on|carry on|proceed|go ahead|more|next|tell me more|say more|elaborate|keep going|yes(?: please)?|yeah|yep|sure|ok(?:ay)?)[\s.!?]*$/i;
 
   try {
     const { conversationId } = req.body;
