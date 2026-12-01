@@ -13,11 +13,7 @@ const genAI = process.env.GEMINI_API_KEY
   ? new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
   : null;
 
-const groq = process.env.GROQ_API_KEY
-  ? new Groq({ apiKey: process.env.GROQ_API_KEY })
-  : null;
 
-const GROQ_MODEL = "openai/gpt-oss-120b";
 
 // ── System context injected into every prompt ────────────────────────────────
 const LIBRARY_CONTEXT = `You are an AI-powered library reference assistant for the University of Jos (UNIJOS) library system in Nigeria.
@@ -69,34 +65,77 @@ Your role is to help students, staff, and researchers with:
 
 `;
 
-// ── Groq fallback helper ────────────────────────────────────────────────────
-const askGroq = async (fullPrompt) => {
-  if (!groq) return null;
-
-  try {
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      messages: [{ role: "user", content: fullPrompt }],
-      temperature: 0.5,
-      max_completion_tokens: 1024,
-      reasoning_effort: "low",
-    });
-
-    return completion.choices?.[0]?.message?.content?.trim() || null;
-  } catch (error) {
-    console.error("Groq fallback error:", error.message);
-    return null;
-  }
-};
-
 const GEMINI_MODELS = (process.env.GEMINI_MODELS || "gemini-flash-latest,gemini-flash-lite-latest")
   .split(",").map(s => s.trim()).filter(Boolean);
 
+// ── Groq fallback helper ────────────────────────────────────────────────────
+const split = (s = "") => s.split(",").map((x) => x.trim()).filter(Boolean);
+
+const GROQ_KEYS   = split(process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY);
+const GROQ_MODELS = split(process.env.GROQ_MODELS || process.env.GROQ_MODEL || "openai/gpt-oss-120b");
+
+// maxRetries 0: we rotate keys ourselves instead of letting the SDK wait and retry
+const groqClients = GROQ_KEYS.map((apiKey) => new Groq({ apiKey, maxRetries: 0, timeout: 20000 }));
+
+export const llmConfigured = () => !!genAI || groqClients.length > 0;
+
+const groqCooldown = new Map();     // "keyIndex:model" -> time until which it is skipped
+let groqNext = 0;
+
+const askGroq = async (fullPrompt) => {
+  const n = groqClients.length;
+  if (!n) return null;
+  const start = groqNext++ % n;                       // spread requests across keys
+
+  for (const model of GROQ_MODELS) {
+    for (let i = 0; i < n; i++) {
+      const idx = (start + i) % n;
+      const id = `${idx}:${model}`;
+      if ((groqCooldown.get(id) || 0) > Date.now()) continue;
+
+      try {
+        const completion = await groqClients[idx].chat.completions.create({
+          model,
+          messages: [{ role: "user", content: fullPrompt }],
+          temperature: 0.5,
+          max_completion_tokens: 1024,
+          reasoning_effort: "low",
+        });
+        const text = completion.choices?.[0]?.message?.content?.trim();
+        if (text) return text;
+      } catch (error) {
+        const msg = error.message || "";
+        console.error(`Groq key#${idx + 1} (${model}):`, msg.slice(0, 140));
+        if (/429|rate.?limit/i.test(msg))                  groqCooldown.set(id, Date.now() + 60 * 1000);
+        else if (/401|invalid api key/i.test(msg))         groqCooldown.set(id, Date.now() + 60 * 60 * 1000);
+        else if (/404|model_not_found|does not exist/i.test(msg)) groqCooldown.set(id, Date.now() + 6 * 60 * 60 * 1000);
+      }
+    }
+  }
+  return null;
+};
+
+// Provider order from LLM_ORDER (default: gemini then groq)
+const askProviders = async (prompt) => {
+  const order = split(process.env.LLM_ORDER || "gemini,groq");
+  for (const p of order) {
+    const answer = p === "groq" ? await askGroq(prompt) : await askGemini(prompt);
+    if (answer) return answer;
+  }
+  return null;
+};
+
+
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const cooldown = new Map();                       // model -> time until which it is skipped
+const isQuota = (m) => /429|quota|exceeded|RESOURCE_EXHAUSTED/i.test(m);
 
 const askGemini = async (prompt) => {
   if (!genAI) return null;
   for (const name of GEMINI_MODELS) {
+    if ((cooldown.get(name) || 0) > Date.now()) continue;       // recently out of quota
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const model = genAI.getGenerativeModel({ model: name });
@@ -106,12 +145,16 @@ const askGemini = async (prompt) => {
       } catch (error) {
         const msg = error.message || "";
         console.error(`Gemini (${name}) error:`, msg.slice(0, 160));
-        if (/API_KEY_INVALID/.test(msg)) return null;           // retrying won't help
-        if (/503|429|overloaded|high demand|fetch failed/i.test(msg)) {
-          await sleep(800 * (attempt + 1));                      // brief backoff, then retry
+        if (/API_KEY_INVALID/.test(msg)) return null;
+        if (isQuota(msg)) {                                      // retrying won't help
+          cooldown.set(name, Date.now() + 5 * 60 * 1000);        // skip this model for 5 minutes
+          break;
+        }
+        if (/503|overloaded|high demand|fetch failed/i.test(msg)) {
+          await sleep(800 * (attempt + 1));
           continue;
         }
-        break;                                                   // other error: try next model
+        break;
       }
     }
   }
@@ -185,17 +228,8 @@ Please provide a helpful, accurate response. ${
             : "Use your knowledge of the UNIJOS library system to assist."
   }`;
 
-  // ── Try Gemini first ──────────────────────────────────────────────────────
-const geminiAnswer = await askGemini(fullPrompt);
-if (geminiAnswer) return geminiAnswer;
-console.warn("Gemini unavailable — falling back to Groq.");
+   return await askProviders(fullPrompt);
 
-  // ── Gemini unavailable/failed — try Groq ──────────────────────────────────
-  const groqAnswer = await askGroq(fullPrompt);
-
-  if (groqAnswer) return groqAnswer;
-
-  return null;
 };
 
 // ── Module-level response cache ──────────────────────────────────────────────
@@ -255,9 +289,7 @@ export const shouldUseLLM = ({
   intents = [],
   query = "",
 }) => {
-  if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
-    return false;
-  }
+   if (!llmConfigured()) return false;
 
   const noBooksFound = !books || books.length === 0;
   const noFaqFound = !faqAnswer;
@@ -283,9 +315,7 @@ export const shouldUseLLM = ({
  * Gemini is attempted first; Groq is the fallback.
  */
 export const summarizeBookResults = async (userQuery, books) => {
-  if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
-    return null;
-  }
+    if (!llmConfigured()) return null;
 
   const sample = books
     .slice(0, 15)
@@ -303,9 +333,7 @@ The search returned ${books.length} matching resources. A sample of them: ${samp
 Write a brief 2-3 sentence summary describing the range of material found (subfields, notable authors or editions, anything a student should know before scrolling through). Do not list titles individually — they're already shown to the user separately as cards. Begin directly with the content and do not greet the user. Keep it under 60 words.`;
 
 
-const g = await askGemini(prompt);
-if (g) return g;
-return askGroq(prompt);
+  return await askProviders(prompt);
 
 
 };
