@@ -72,6 +72,7 @@ const GENERIC_TERMS = new Set([
  "thanks","thank","now","okay","ok",   "locate","located","location","locations","shelf","shelves","whereabouts",
   "available","availability","kept","also","and", "specific","specifically","domain","doamin","area","field","focus","focusing",
 "apply","applying","application","introductory","advanced","advance","basic","both",
+"one","background","latest","newest","generation","shift","many","much","most","very","really","top","kind","kinds","type","types","way","things","thing","people",
 ]);
 
 const ALIASES = {
@@ -88,12 +89,16 @@ const GREETING_ONLY_REST = /^(?:there|everyone|all|assistant|sir|ma'?am|please|c
 const BOOK_NOUN = /\b(books?|textbooks?|titles?|readings?|references?)\b/;
 const BOOK_VERB = /\b(find|search|look(?:ing)? for|recommend|suggest|show|list|locate)\b/;
 
+  const CONTINUE_RX = /^(?:please\s+)?(?:continue|great continue|great! continue|go on|carry on|proceed|go ahead|more|next|tell me more|say more|elaborate|keep going|yes(?: please)?|yeah|yep|sure|ok(?:ay)?)[\s.!?]*$/i;
+
+  const ADVICE_RX  = /\b(courses?|programmes?|programs?|careers?|degrees?|majors?|disciplines?)\b/i;
+  const ADVICE_ASK = /\b(study|choose|pursue|recommend|suggest|best|should|advice|advise|good|worth|options?)\b/i;
+  const BOOKY      = /\b(books?|textbooks?|catalogue|library|journals?|call number|shelf)\b/i;
 
 
 export const askAI = async (req, res) => {
   const startTime = Date.now();
 
-  const CONTINUE_RX = /^(?:please\s+)?(?:continue|great continue|great! continue|go on|carry on|proceed|go ahead|more|next|tell me more|say more|elaborate|keep going|yes(?: please)?|yeah|yep|sure|ok(?:ay)?)[\s.!?]*$/i;
 
   try {
     const { conversationId } = req.body;
@@ -423,11 +428,15 @@ if (isInstitutionLocationQuery) {
       !/\b(find|search|locate|book|books|recommend)\b/.test(q);
 
     if (isDefinitionQuery) {
-        const llmAnswer = await askLLM(query, { intents: ["DEFINITION"], userContext  });
+      const subject = query
+      .replace(/^\s*(?:what\s+(?:is|are)|who\s+is|define|definition\s+of|meaning\s+of|explain)\s+(?:the\s+|a\s+|an\s+)?/i, "")
+      .replace(/[?.!]+$/, "").trim() || query.trim();
+
+      const llmAnswer = await askLLM(query, { intents: ["DEFINITION"], mode: "define", userContext  });
 
         const answer = llmAnswer
-          ? `🤔 ${llmAnswer}\n\n📚 Want me to also find books on this topic? Just ask — e.g. "Find books on ${query.trim()}".`
-          : `🤔 I couldn't generate an explanation right now. Try asking "Find books on ${query.trim()}" instead, and I can pull relevant titles from the catalogue.`;
+          ? `🤔 ${llmAnswer}\n\n📚 Want me to also find books on this topic? Just ask — e.g. "Find books on ${subject}".`
+          : `🤔 I couldn't generate an explanation right now. Try asking "Find books on ${subject}" instead, and I can pull relevant titles from the catalogue.`;
 
         await Log.create({ type: "AI", user: req.user?._id, query,
           intent: ["DEFINITION"], response: answer,
@@ -437,6 +446,22 @@ if (isInstitutionLocationQuery) {
           answer, books: [], recommendations: []
         }});
       }
+
+      // ── 4c. Academic / career guidance → answer in conversation, do not search the catalogue ──
+if (ADVICE_RX.test(q) && ADVICE_ASK.test(q) && !BOOKY.test(q)) {
+  const llmAnswer = await askLLM(query, { intents: ["ADVICE"], mode: "advice", userContext, history });
+  const answer = llmAnswer ||
+    "I can't give course guidance right now. Your faculty officer or the admissions office can advise on available programmes. " +
+    "If you tell me a field you're considering, I can search the library for books on it.";
+
+  await Log.create({ type: "AI", user: req.user?._id, query,
+    intent: ["ADVICE"], response: answer,
+    success: true, responseTime: Date.now() - startTime });
+
+  return respond({ success: true, intent: ["ADVICE"], data: {
+    answer, books: [], recommendations: [],
+  }});
+}
 
     // ── 5. ML intent ──
 const intentString = await getMLIntent(query);
@@ -598,7 +623,7 @@ const groups = topicKeywords.map(w => ALIASES[w.toLowerCase()] || [w]);
 const hit = (b, terms) => terms.some(t =>
   new RegExp(`\\b${escapeRegex(t)}`, "i").test(`${b.title || ""} ${(b.subjects || []).join(" ")}`));
 let partialNote = "";
-if (groups.length > 1 && books.length > 0 && !books.some(b => groups.every(g => hit(b, g)))) {
+if (groups.length > 1 && groups.length <= 4 && books.length > 0 && !books.some(b => groups.every(g => hit(b, g)))) {
   const matched = topicKeywords.filter((_, i) => books.some(b => hit(b, groups[i])));
   const missing = topicKeywords.filter(w => !matched.includes(w));
   const show = (ws) => ws.map(w => SHORT_OK.has(w.toLowerCase()) ? w.toUpperCase() : w).join(" ");
@@ -671,14 +696,14 @@ if (showLocation) parts.push(locationResponse);
     if (recommendations.length > 0 && books.length === 0)
       parts.push("🎯 Here are some picks based on your department and recent searches.");
 
-      if (databases.length > 0) {
-      parts.push(
-        `🌐 You may also find these electronic databases useful:\n` +
-        databases.map(db =>
-          `• "${db.name}"${db.accessNote ? ` — ${db.accessNote}` : ""}\n   ${db.url}`
-        ).join("\n")
-      );
-    }
+    //   if (databases.length > 0) {
+    //   parts.push(
+    //     `🌐 You may also find these electronic databases useful:\n` +
+    //     databases.map(db =>
+    //       `• "${db.name}"${db.accessNote ? ` — ${db.accessNote}` : ""}\n   ${db.url}`
+    //     ).join("\n")
+    //   );
+    // }
 
 
     // ── Ambiguity guard — very short/single-word queries get a soft, honest

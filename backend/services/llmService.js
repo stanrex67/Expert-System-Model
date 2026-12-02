@@ -212,7 +212,7 @@ export const askLLMUncached = async (userQuery, context = {}, retries = 1) => {
     contextBlock += `\n\nDetected intent: ${intents.join(", ")}`;
   }
 
-  const fullPrompt = `${LIBRARY_CONTEXT}
+   const fullPrompt = `${LIBRARY_CONTEXT}
 
 ${contextBlock ? `Context available:${contextBlock}\n\n` : ""}User question: "${userQuery}"
 
@@ -221,11 +221,15 @@ Please provide a helpful, accurate response. ${
       ? "The user wants help finding books but has not said what subject. Reply warmly and naturally in 3-5 sentences: say you'd be glad to help, ask what topic or course the work is on, and if useful suggest ways to narrow it (field, region, time period). Tell them that once they name a topic you can search the catalogue. Do NOT list or invent any books, databases or links."
       : mode === "continue"
         ? "The user wants you to continue. Using the recent conversation, carry on from your last reply: add new, useful guidance (next steps, how to narrow the topic, where to look in the library) without repeating what you already said. Do NOT list or invent books, databases or links. End with at most one short question."
-        : campusFaculties.length > 0
-          ? "Explain that we don't list every title in a campus collection here, but describe the range of subjects that campus covers based on the faculties it serves, and invite the user to search by a specific subject instead."
-          : books.length > 0
-            ? "Reference the catalogue results where relevant."
-            : "Use your knowledge of the UNIJOS library system to assist."
+        : mode === "advice"
+          ? "The user is asking for academic or career guidance, not for books. In about 120 words, suggest a few well-regarded fields of study for someone with the background they describe, with a short reason for each. Say that the courses and entry requirements offered at the University of Jos should be confirmed with the admissions office or the faculty. Do NOT invent University of Jos programmes, requirements or cut-off marks. Do NOT list books, databases or links. End by offering to search the library for books on any field they choose."
+          : mode === "define"
+            ? "Explain the concept in 3 to 4 clear sentences. Do not mention library locations, campuses or books unless the user asked."
+            : campusFaculties.length > 0
+              ? "Explain that we don't list every title in a campus collection here, but describe the range of subjects that campus covers based on the faculties it serves, and invite the user to search by a specific subject instead."
+              : books.length > 0
+                ? "Reference the catalogue results where relevant."
+                : "Use your knowledge of the UNIJOS library system to assist."
   }`;
 
    return await askProviders(fullPrompt);
